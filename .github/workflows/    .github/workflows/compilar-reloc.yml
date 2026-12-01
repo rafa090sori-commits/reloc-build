@@ -1,0 +1,56 @@
+name: Compilar Reloc
+
+on:
+  push:
+    paths:
+      - .github/workflows/compilar-reloc.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compilar:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Obter o código do Reloc 1.0.7
+        uses: actions/checkout@v6
+        with:
+          repository: Reukix/Reloc
+          ref: 31d43fbf108f0202c2188f699c5fa0e3b0a8bd67
+          persist-credentials: false
+
+      - name: Conferir o conteúdo do ZIP original
+        run: test "$(git rev-parse 'HEAD^{tree}')" = 58024d0d0b771b31ee90788489560db85b71ab7f
+
+      - name: Compilar para iPhone
+        run: |
+          xcodebuild -project Reloc.xcodeproj -target Reloc \
+            -configuration Release -sdk iphoneos \
+            CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/produtos" \
+            CODE_SIGNING_ALLOWED=NO build
+
+      - name: Empacotar e verificar o IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/produtos/Reloc.app"
+          info="$app/Info.plist"
+          binary="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info")" = 1.0.7
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$info")" = iPhoneOS
+          test -x "$app/$binary"
+          xcrun lipo -verify_arch arm64 "$app/$binary"
+          mkdir -p "$RUNNER_TEMP/pacote/Payload"
+          ditto "$app" "$RUNNER_TEMP/pacote/Payload/Reloc.app"
+          cd "$RUNNER_TEMP/pacote"
+          zip -qry "$GITHUB_WORKSPACE/Reloc-1.0.7.ipa" Payload
+          unzip -tq "$GITHUB_WORKSPACE/Reloc-1.0.7.ipa"
+
+      - name: Disponibilizar o IPA
+        uses: actions/upload-artifact@v7
+        with:
+          path: Reloc-1.0.7.ipa
+          archive: false
+          if-no-files-found: error
